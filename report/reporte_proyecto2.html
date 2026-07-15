@@ -1,0 +1,383 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Proyecto 2-1 EL4112 — Transmisión acústica digital</title>
+    <style>
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 40px auto;
+           line-height: 1.45; color: #17202a; }
+    h1, h2, h3 { color: #102a43; }
+    code, pre { font-family: Consolas, monospace; background: #f3f5f7; }
+    pre { padding: 12px; border-radius: 6px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; margin: 14px 0; }
+    th, td { border: 1px solid #ccd6e0; padding: 7px; text-align: left; }
+    th { background: #edf2f7; }
+    img { display: block; max-width: 100%; height: auto; margin: 18px auto; }
+    blockquote { border-left: 4px solid #d97706; background: #fff7ed;
+                 margin: 18px 0; padding: 10px 16px; }
+    @media print {
+      body { max-width: none; margin: 18mm; font-size: 10.5pt; }
+      h1, h2, h3 { break-after: avoid; }
+      img, table, pre, blockquote { break-inside: avoid; }
+    }
+    </style>
+    </head><body><h1>Proyecto No. 2-1 — EL4112</h1>
+<h2>Transmisión inalámbrica digital de imagen y texto mediante portadoras audibles</h2>
+<p><strong>Curso:</strong> Principios de Comunicaciones, otoño 2026<br />
+<strong>Integrantes:</strong> <em>completar</em><br />
+<strong>Sistema:</strong> enlace SISO acústico, FDM de cuatro canales y 4‑FSK no coherente<br />
+<strong>Información:</strong> imagen RGB oficial de 20×20 píxeles y frase UTF‑8<br />
+<strong>Frase:</strong> <code>¡Principios de Comunicaciones primavera 2026 EL4112!</code></p>
+<blockquote>
+<p><strong>Estado de validación.</strong> El transmisor, receptor y análisis estadístico están
+implementados. Los números de la Sección 6 corresponden a 21 corridas de un
+canal <strong>simulado</strong> con ruido, reverberación y desajuste de reloj. Antes de la
+entrega deben sustituirse o complementarse con 21 grabaciones
+<strong>acústicas reales</strong> entre dos computadores; el procedimiento y el script están
+en la Sección 7. No se presentan simulaciones como mediciones físicas.</p>
+</blockquote>
+<h2>1. Objetivo y arquitectura</h2>
+<p>El objetivo es transmitir en menos de 100 s una imagen RGB de 20×20 píxeles y
+la frase indicada entre dos computadores, usando parlante, aire y micrófono como
+canal inalámbrico. La información se reparte realmente en cuatro subbandas FDM:
+R, G, B y texto. Cada subbanda emplea 4‑FSK, por lo que transporta dos bits por
+símbolo. La reconstrucción se efectúa offline desde un archivo WAV.</p>
+<pre><code class="language-text">Imagen 20×20 RGB ─┬─ R: bytes→bits→4-FSK ─┐
+                  ├─ G: bytes→bits→4-FSK ─┤
+                  └─ B: bytes→bits→4-FSK ─┼─ suma FDM ─ chirps ─ parlante
+Texto UTF-8 ──────── TXT: bits→4-FSK ─────┘
+
+micrófono ─ WAV ─ correlación ─ estimación de drift ─ FFT por slot
+          ─ decisión de energía ─ bits ─ imagen + texto + métricas
+</code></pre>
+<h2>2. Marco teórico: modulación y demodulación</h2>
+<h3>2.1 4‑FSK y codificación Gray</h3>
+<p>En M‑FSK cada símbolo selecciona una de M frecuencias. Para M=4:</p>
+<pre><code class="language-text">k = log2(M) = 2 bits/símbolo
+s_m(t) = A·cos(2πf_m t),  0 ≤ t &lt; Ts,  m∈{0,1,2,3}
+</code></pre>
+<p>Los pares binarios se asignan a tonos en orden Gray (<code>00→0</code>, <code>01→1</code>,
+<code>11→2</code>, <code>10→3</code>). Así, tonos adyacentes representan palabras que difieren en un
+bit, aunque la métrica principal sigue siendo la energía detectada por tono.</p>
+<p>La parte activa dura <code>Ts=50 ms</code>; por tanto, la separación ortogonal básica es
+<code>1/Ts=20 Hz</code>. Los tonos consecutivos están separados 280 Hz, es decir,
+<code>280/20=14</code>, un múltiplo entero de <code>1/Ts</code>. Esta separación excede ampliamente
+la resolución necesaria y da margen frente a reverberación y desviaciones de
+frecuencia.</p>
+<h3>2.2 Multiplexación FDM y Nyquist</h3>
+<p>En cada slot se suman hasta cuatro senoidales, una por flujo activo. No se
+serializan los colores en un canal único. Las frecuencias son:</p>
+<table>
+<thead>
+<tr>
+<th>Canal</th>
+<th>Tonos 4‑FSK [Hz]</th>
+<th style="text-align: right;">Guarda a la banda siguiente</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R</td>
+<td>760, 1040, 1320, 1600</td>
+<td style="text-align: right;">920 Hz</td>
+</tr>
+<tr>
+<td>G</td>
+<td>2520, 2800, 3080, 3360</td>
+<td style="text-align: right;">1000 Hz</td>
+</tr>
+<tr>
+<td>B</td>
+<td>4360, 4640, 4920, 5200</td>
+<td style="text-align: right;">1360 Hz</td>
+</tr>
+<tr>
+<td>TXT</td>
+<td>6560, 6840, 7120, 7400</td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table>
+<p>Con <code>Fs=44100 Hz</code>, la frecuencia de Nyquist es 22050 Hz. El tono de datos más
+alto es 7400 Hz y el chirp llega a 8600 Hz, ambos muy por debajo de Nyquist. Las
+guardas espectrales reducen interferencia entre subbandas; la validez definitiva
+de la banda 600–8600 Hz debe comprobarse con la respuesta del parlante y del
+micrófono usados.</p>
+<h3>2.3 Detección no coherente</h3>
+<p>El receptor no estima fase. Para cada slot aplica una ventana y una FFT; para
+cada tono candidato suma la energía de tres bins alrededor de su frecuencia:</p>
+<pre><code class="language-text">E_m = Σ |R[k]|²,  k alrededor de f_m
+m̂ = arg max_m E_m
+</code></pre>
+<p>La diferencia en dB entre la mayor y la segunda mayor energía se conserva como
+indicador de confianza. Esta detección es apropiada para un canal acústico con
+ecos, respuesta en frecuencia irregular y fase difícil de seguir.</p>
+<h3>2.4 Sincronización y desajuste de relojes</h3>
+<p>La trama comienza con un chirp ascendente de 0,80 s. El receptor obtiene su
+posición mediante correlación cruzada normalizada. Un chirp descendente de 0,45
+s marca el final. La distancia entre ambos permite estimar el número efectivo de
+muestras por slot y corregir el error acumulativo producido por relojes de audio
+distintos. Si el marcador no supera el umbral, la corrida se registra como fallo;
+no se reemplaza silenciosamente por datos supuestamente válidos.</p>
+<h2>3. Parámetros de diseño</h2>
+<table>
+<thead>
+<tr>
+<th>Parámetro</th>
+<th style="text-align: right;">Valor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frecuencia de muestreo</td>
+<td style="text-align: right;">44100 Hz</td>
+</tr>
+<tr>
+<td>Modulación por subbanda</td>
+<td style="text-align: right;">4‑FSK no coherente</td>
+</tr>
+<tr>
+<td>Bits por símbolo</td>
+<td style="text-align: right;">2</td>
+</tr>
+<tr>
+<td>Duración activa</td>
+<td style="text-align: right;">50 ms = 2205 muestras</td>
+</tr>
+<tr>
+<td>Guarda temporal</td>
+<td style="text-align: right;">6 ms ≈ 265 muestras</td>
+</tr>
+<tr>
+<td>Slot implementado</td>
+<td style="text-align: right;">2470 muestras ≈ 56,009 ms</td>
+</tr>
+<tr>
+<td>Slots de payload</td>
+<td style="text-align: right;">1600</td>
+</tr>
+<tr>
+<td>Chirp inicial</td>
+<td style="text-align: right;">600→8600 Hz, 0,80 s</td>
+</tr>
+<tr>
+<td>Chirp final</td>
+<td style="text-align: right;">8600→600 Hz, 0,45 s</td>
+</tr>
+<tr>
+<td>Separación marcador/payload</td>
+<td style="text-align: right;">0,30 s a cada lado</td>
+</tr>
+<tr>
+<td>Silencio inicial/final en el WAV</td>
+<td style="text-align: right;">0,35 s a cada lado</td>
+</tr>
+<tr>
+<td>Umbral de correlación inicial</td>
+<td style="text-align: right;">0,22</td>
+</tr>
+<tr>
+<td>FFT de detección</td>
+<td style="text-align: right;">4096 puntos</td>
+</tr>
+<tr>
+<td>Fracción analizada de cada slot</td>
+<td style="text-align: right;">0,82</td>
+</tr>
+<tr>
+<td>Ventana de tono TX</td>
+<td style="text-align: right;">Tukey, α=0,22</td>
+</tr>
+<tr>
+<td>Ventana de análisis RX</td>
+<td style="text-align: right;">Tukey, α=0,18</td>
+</tr>
+<tr>
+<td>Amplitud pico normalizada</td>
+<td style="text-align: right;">0,88</td>
+</tr>
+</tbody>
+</table>
+<p>La imagen aporta <code>20·20·3·8 = 9600 bits</code>. La frase ocupa 53 bytes en UTF‑8
+porque <code>¡</code> usa dos bytes, por lo que aporta 424 bits. La carga útil total es
+10024 bits. Cada color requiere 1600 símbolos; el texto usa 212 y su subbanda
+queda en silencio después de terminar.</p>
+<p>El payload dura <code>1600·2470/44100 = 89,6145 s</code>. Sumando preámbulo, chirp final,
+guardas de marcador y silencios, el WAV dura <code>92,1645 s</code>, por debajo del máximo
+de 100 s con un margen de <code>7,8355 s</code>. La pequeña diferencia respecto de sumar
+50 ms + 6 ms se debe al redondeo de la guarda a un número entero de muestras.</p>
+<h2>4. Implementación</h2>
+<p>Los datos se transforman de bytes a bits con orden MSB primero. Los tres planos
+de color conservan el orden de filas del PNG. La imagen se carga únicamente si
+mide exactamente 20×20: el programa no crea una imagen sustituta ni remuestrea
+una captura del PDF. La fuente se conserva como <code>data/source_image.png</code> y tiene
+SHA‑256 <code>e6943c2d8c199e21e58a751f877f9d5a6d49fb5ebed767b047b92426f008972a</code>.</p>
+<p>Los histogramas entregados por u‑cursos sirven para verificar visualmente la
+distribución de intensidades de la <strong>fuente</strong> R/G/B; no son histogramas de error
+del enlace. El programa genera una comparación reproducible en
+<code>results/loopback_sim/source_color_histograms.png</code>.</p>
+<p>Archivos principales:</p>
+<ul>
+<li><code>transmisor/transmitir.py</code>: codifica la imagen y el texto y reproduce el WAV.</li>
+<li><code>receptor/recibir.py</code>: graba el audio y reconstruye imagen y texto.</li>
+<li><code>src/acoustic_fdm_fsk.py</code>: Tx, Rx, sincronización, canal simulado y métricas.</li>
+<li><code>scripts/record_real_repetitions.py</code>: captura 21 WAV independientes.</li>
+<li><code>scripts/analyze_real_recordings.py</code>: decodifica la serie y consolida errores.</li>
+<li><code>scripts/run_loopback_simulation.py</code>: validación reproducible en simulación.</li>
+<li><code>tests/test_acoustic_fdm_fsk.py</code>: invariantes, tiempo y loopback sin ruido.</li>
+</ul>
+<p>El código fuente, las pruebas, las dependencias y su guía de ejecución se
+entregan documentados en <code>entrega_codigo_proyecto2.zip</code>. También se generan ZIP
+mínimos separados para el computador transmisor y el receptor.</p>
+<h2>5. Tasa y métricas de error</h2>
+<p>La tasa útil sobre la trama completa es:</p>
+<pre><code class="language-text">Rb,efectiva = 10024 bits / 92,1645 s = 108,762 bit/s
+</code></pre>
+<p>Durante el payload, la tasa útil promedio es 111,86 bit/s. Cada subbanda activa
+tiene una tasa física de aproximadamente <code>2/0,056009 = 35,71 bit/s</code>; al inicio
+las cuatro operan en paralelo.</p>
+<p>Se informan métricas distintas para evitar ambigüedad:</p>
+<ul>
+<li><strong>Imagen:</strong> píxeles erróneos por canal, píxeles RGB con cualquier error, BER
+  por color y SER de los símbolos 4‑FSK.</li>
+<li><strong>Texto:</strong> caracteres incorrectos (métrica pedida), BER sobre los bits
+  detectados y SER de los 212 símbolos 4‑FSK.</li>
+<li><strong>Trama:</strong> fallo de sincronización/decodificación y tasa de error de trama.</li>
+</ul>
+<p>Para textos corruptos, el BER se calcula directamente con los bits recibidos.
+No se re‑codifica el string mostrado, pues un byte UTF‑8 inválido puede producir
+el carácter de reemplazo y distorsionar el conteo.</p>
+<h2>6. Resultados de verificación simulada (21 corridas)</h2>
+<p>El canal de depuración incluye AWGN con SNR nominal de 34 dB, una respuesta
+impulsiva con reflexiones, zumbido de 60 Hz, ganancia aleatoria, offset inicial y
+drift uniforme de hasta ±25 ppm. Con semilla 4112 se obtuvo:</p>
+<table>
+<thead>
+<tr>
+<th>Métrica simulada</th>
+<th style="text-align: right;">Resultado</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Corridas</td>
+<td style="text-align: right;">21</td>
+</tr>
+<tr>
+<td>Error medio/máximo de píxel RGB</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td>Error medio por canal R/G/B</td>
+<td style="text-align: right;">0 / 0 / 0</td>
+</tr>
+<tr>
+<td>Error de caracteres del texto</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>BER del texto</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>SER 4-FSK del texto</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>Tasa útil de trama</td>
+<td style="text-align: right;">108,762 bit/s</td>
+</tr>
+<tr>
+<td>Correlación media del preámbulo</td>
+<td style="text-align: right;">≈0,934</td>
+</tr>
+<tr>
+<td>Correlación media del marcador final</td>
+<td style="text-align: right;">≈0,943</td>
+</tr>
+<tr>
+<td>Slot efectivo medio</td>
+<td style="text-align: right;">≈2470 muestras</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Reconstrucción simulada" src="../results/loopback_sim/reconstruction.png" /></p>
+<p><img alt="Histogramas simulados de error" src="../results/loopback_sim/error_histograms.png" /></p>
+<p>Un histograma concentrado completamente en cero solo demuestra que este nivel
+del simulador no produjo errores; no estima por sí solo el rendimiento del
+enlace físico.</p>
+<h2>7. Experimento acústico real requerido</h2>
+<p>En el transmisor:</p>
+<pre><code class="language-powershell">python transmisor\transmitir.py --reproducir
+</code></pre>
+<p>Para una prueba individual, iniciar antes el receptor con
+<code>python receptor\recibir.py escuchar</code>. Para las 21 mediciones:</p>
+<p>En el receptor, después de comprobar nivel y ausencia de clipping:</p>
+<pre><code class="language-powershell">python scripts\record_real_repetitions.py --repetitions 21
+python scripts\analyze_real_recordings.py results\real_audio\recordings
+</code></pre>
+<p>El segundo comando produce <code>metrics_real.csv</code>, <code>summary_real.json</code>, histogramas
+de errores, reconstrucción de la última corrida válida y conteo explícito de
+fallos. Una corrida que no sincroniza se cuenta conservadoramente como trama
+fallida; no se elimina de la estadística.</p>
+<p>Completar antes de entregar:</p>
+<table>
+<thead>
+<tr>
+<th>Métrica acústica real</th>
+<th style="text-align: right;">Resultado medido</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Grabaciones analizadas</td>
+<td style="text-align: right;"><em>pendiente (21)</em></td>
+</tr>
+<tr>
+<td>Fallos de decodificación</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>Tasa de error de píxel RGB media</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>Error de caracteres medio</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>BER de texto media</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>SER 4-FSK de texto media</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>Tasa de error de trama</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+<tr>
+<td>Distancia y condiciones de sala</td>
+<td style="text-align: right;"><em>pendiente</em></td>
+</tr>
+</tbody>
+</table>
+<h2>8. Discusión</h2>
+<p>El diseño privilegia robustez sobre velocidad. La gran separación entre tonos,
+las guardas entre bandas y la detección no coherente reducen sensibilidad a fase
+y crosstalk. El marcador final evita que un pequeño error de reloj desplace las
+ventanas al final de los 1600 slots. El precio es una duración cercana al límite:
+solo quedan 7,84 s de margen, por lo que aumentar <code>Ts</code> a 60 ms haría que la trama
+supere los 100 s. Si la sala real presenta errores, conviene primero ajustar
+volumen, distancia, orientación, ecualización o guarda sin incrementar la
+duración; otra alternativa requiere rediseñar M o codificación y volver a medir.</p>
+<p>El canal de texto finaliza mucho antes que los colores. Mantenerlo en silencio
+evita transmitir símbolos de relleno innecesarios, aunque la duración total sigue
+determinada por los 3200 bits de cada plano RGB. No se agregó FEC para conservar
+una cadena fácil de explicar; un CRC por canal sería una extensión útil para
+distinguir reconstrucciones válidas de corrupciones no evidentes.</p>
+<h2>9. Conclusiones</h2>
+<p>Se implementó un enlace SISO acústico que cumple la arquitectura solicitada:
+cuatro canales FDM simultáneos, 4‑FSK, imagen oficial 20×20, frase exacta y trama
+de 92,1645 s. El receptor sincroniza, compensa drift y decide por energía FFT.
+Las pruebas automáticas y 21 simulaciones reproducibles verifican la cadena
+digital, pero la conclusión experimental final depende de las 21 transmisiones
+entre parlante y micrófono reales. Esas mediciones deben incorporarse en la tabla
+de la Sección 7 y en las láminas de resultados antes de presentar.</p></body></html>

@@ -1,0 +1,6 @@
+# Requiere Python >= 3.10.
+numpy
+scipy
+matplotlib
+Pillow
+sounddevice

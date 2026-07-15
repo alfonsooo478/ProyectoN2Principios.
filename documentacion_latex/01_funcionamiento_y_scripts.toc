@@ -1,0 +1,14 @@
+\babel@toc {spanish}{}\relax 
+\contentsline {section}{\numberline {1}Resumen y alcance}{2}{section.1}%
+\contentsline {section}{\numberline {2}Cadena completa de procesamiento}{2}{section.2}%
+\contentsline {subsection}{\numberline {2.1}Formación de la información}{2}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}FDM y síntesis acústica}{2}{subsection.2.2}%
+\contentsline {subsection}{\numberline {2.3}Recepción configurable y combinación de grabaciones}{3}{subsection.2.3}%
+\contentsline {section}{\numberline {3}Qué conoce y qué desconoce el receptor}{3}{section.3}%
+\contentsline {section}{\numberline {4}Archivos útiles por orden de importancia}{3}{section.4}%
+\contentsline {section}{\numberline {5}Funciones del núcleo agrupadas por responsabilidad}{4}{section.5}%
+\contentsline {section}{\numberline {6}Contenido necesario de cada ZIP}{6}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Transmisor}{6}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Receptor}{6}{subsection.6.2}%
+\contentsline {section}{\numberline {7}Estado de cumplimiento y trabajo pendiente}{6}{section.7}%
+\contentsline {section}{\numberline {8}Decisiones de limpieza}{6}{section.8}%

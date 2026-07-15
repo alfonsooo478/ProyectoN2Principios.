@@ -1,0 +1,17 @@
+{
+  "rx_text": "¡Principios de Comunicaciones primavera 2026 EL4112!",
+  "sample_rate_hz": 44100,
+  "recording_duration_s": 92.16451247165533,
+  "combined_recordings": 1,
+  "information_bits": 10032,
+  "transmission_duration_s": 92.16451247165533,
+  "effective_bps": 108.84883705195408,
+  "preamble_score": 0.9999999403953552,
+  "end_marker_score": 0.9999999403953552,
+  "effective_slot_samples": 2470.0,
+  "color_histograms": [
+    "histograma_canal_rojo.png",
+    "histograma_canal_verde.png",
+    "histograma_canal_azul.png"
+  ]
+}

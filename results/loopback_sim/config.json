@@ -1,0 +1,48 @@
+{
+  "fs": 44100,
+  "M": 4,
+  "symbol_duration": 0.05,
+  "guard_duration": 0.006,
+  "pre_silence": 0.35,
+  "post_silence": 0.35,
+  "marker_gap": 0.3,
+  "preamble_duration": 0.8,
+  "end_marker_duration": 0.45,
+  "chirp_low_hz": 600.0,
+  "chirp_high_hz": 8600.0,
+  "amplitude": 0.88,
+  "analysis_fraction": 0.82,
+  "marker_threshold": 0.22,
+  "fft_size": 4096,
+  "image_size": [
+    20,
+    20
+  ],
+  "frequencies_hz": {
+    "R": [
+      760.0,
+      1040.0,
+      1320.0,
+      1600.0
+    ],
+    "G": [
+      2520.0,
+      2800.0,
+      3080.0,
+      3360.0
+    ],
+    "B": [
+      4360.0,
+      4640.0,
+      4920.0,
+      5200.0
+    ],
+    "TXT": [
+      6560.0,
+      6840.0,
+      7120.0,
+      7400.0
+    ]
+  },
+  "transmitted_text": "¡Principios de Comunicaciones primavera 2026 EL4112!"
+}

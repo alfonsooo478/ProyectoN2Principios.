@@ -1,0 +1,353 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\pregunta}[1]{\subsection*{Pregunta: #1}}
+\newcommand{\respuesta}{\textbf{Respuesta.} }
+
+\title{Guía de estudio y defensa oral\\
+Modulación digital acústica FDM/4-FSK}
+\author{Proyecto 2-1 --- Principios de Comunicaciones EL4112}
+\date{14 de julio de 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Idea central del sistema}
+
+Comunicar digitalmente significa representar información discreta mediante
+formas de onda que puedan atravesar un canal físico. Aquí la fuente contiene
+una imagen y texto; el canal es acústico; el parlante transforma muestras
+digitales en presión sonora; y el micrófono vuelve a convertir esa presión en
+muestras. El objetivo del receptor es inferir qué símbolos se enviaron aunque
+la grabación tenga atenuación, ruido, ecos, retardo y pequeñas diferencias de
+reloj.
+
+La solución utiliza dos ideas diferentes que conviene no confundir:
+
+\begin{itemize}
+  \item \textbf{4-FSK} es la modulación: dentro de cada subcanal, una de cuatro
+  frecuencias representa un símbolo de dos bits.
+  \item \textbf{FDM} es la multiplexación: R, G, B y TXT ocupan subbandas
+  distintas y se transmiten al mismo tiempo.
+\end{itemize}
+
+\section{De datos a símbolos}
+
+\subsection{Imagen RGB}
+
+Un píxel RGB contiene tres enteros de 8 bits: rojo, verde y azul. Una imagen de
+$20\times20$ tiene 400 píxeles. Por canal hay
+
+\[
+N_{b,c}=20\cdot20\cdot8=3200\ \text{bits},
+\]
+
+y los tres canales suman 9600 bits. No se comprime ni redimensiona la imagen;
+cada intensidad entre 0 y 255 se preserva.
+
+\subsection{Texto UTF-8}
+
+UTF-8 transforma caracteres en bytes. La frase oficial ocupa 53 bytes porque
+el signo inicial de exclamación invertido usa dos bytes y los restantes
+caracteres usados son de un byte. Por eso
+
+\[
+N_{b,TXT}=53\cdot8=424\ \text{bits útiles}.
+\]
+
+Antes de esos datos se transmite una cabecera de 1 byte con el número 53. Por
+eso el flujo TXT ocupa 432 bits modulados, aunque sólo 424 se contabilizan como
+información de usuario. RX recupera la longitud desde esa cabecera.
+
+Los bits útiles totales son
+
+\[
+N_b=3(3200)+424=10024\ \text{bits}.
+\]
+
+\subsection{Símbolos 4-FSK y Gray}
+
+Para una modulación de orden $M$, cada símbolo representa
+$k=\log_2(M)$ bits cuando $M$ es potencia de dos. Con $M=4$, $k=2$. El mapeo
+Gray coloca palabras vecinas con un solo bit distinto. Si el detector confunde
+tonos adyacentes, normalmente cambia un bit en lugar de dos, reduciendo BER
+respecto de un ordenamiento binario poco conveniente.
+
+\section{Modulación 4-FSK}
+
+En M-FSK, cada símbolo selecciona una frecuencia. De forma conceptual, el
+subcanal $c$ transmite durante el slot $n$
+
+\[
+s_{c,n}(t)=A_c w(t)\sin(2\pi f_{c,m}t),
+\]
+
+donde $m\in\{0,1,2,3\}$ es el símbolo, $f_{c,m}$ su frecuencia y $w(t)$ una
+ventana que suaviza los bordes. La señal FDM es la suma de los subcanales
+activos:
+
+\[
+s_n(t)=\frac{1}{N_{\mathrm{act}}}\sum_{c\in\{R,G,B,TXT\}}s_{c,n}(t).
+\]
+
+La división por el número de canales activos evita que la suma exceda el rango
+del archivo y produzca clipping.
+
+\subsection{Ortogonalidad y separación}
+
+Con $T_s=50$ ms, $1/T_s=20$ Hz. Las separaciones dentro de cada alfabeto son
+280 Hz, equivalentes a 14 múltiplos de 20 Hz. Esto favorece que la energía de
+un tono no se proyecte fuertemente sobre otro durante una ventana ideal. Las
+cuatro subbandas también están separadas entre sí, que es lo que permite FDM.
+
+\subsection{Nyquist}
+
+Al muestrear a $f_s=44100$ Hz, el límite de Nyquist es 22050 Hz. El tono de
+datos más alto es 7400 Hz y el chirp llega a 8600 Hz; ambos quedan holgadamente
+por debajo. Esto evita aliasing en la representación digital, aunque no elimina
+otros problemas del parlante, micrófono o sala.
+
+\section{Sincronización y trama}
+
+El receptor no sabe en qué muestra exacta comenzó la reproducción. Por eso la
+trama incorpora un chirp ascendente conocido. Se calcula correlación cruzada
+normalizada entre la grabación y el patrón; un máximo sobre el umbral indica el
+comienzo. Un chirp descendente al final permite estimar cuánto duró realmente
+la carga útil y compensar una pequeña deriva temporal.
+
+El orden es: silencio inicial, preámbulo, guarda, payload, guarda, marcador
+final y silencio. La duración de transmisión es aproximadamente
+
+\[
+T_{TX}=0{,}35+0{,}80+0{,}30+1600T_{slot}
+       +0{,}30+0{,}45+0{,}35\approx92{,}1645\ \text{s}.
+\]
+
+El receptor puede grabar 105 s: el límite de 100 s se refiere a la trama
+transmitida, no al margen adicional de captura.
+
+\section{Demodulación no coherente por energía}
+
+Para cada slot, el receptor toma la parte activa, aplica una ventana y calcula
+una FFT de 4096 puntos. Para cada tono candidato suma la energía del bin más
+cercano y sus vecinos. El símbolo decidido es
+
+\[
+\hat m=\arg\max_m E(f_m).
+\]
+
+Es detección no coherente porque no estima la fase de la portadora. Esto es útil
+en un canal acústico común: la fase cambia con la distancia, reflexiones,
+latencias y relojes, mientras que una frecuencia sostenida todavía puede
+reconocerse por su energía.
+
+\section{Tasa de transmisión}
+
+Es importante declarar qué tasa se usa. La tasa efectiva del proyecto cuenta
+todos los bits útiles y toda la trama:
+
+\[
+R_{ef}=\frac{10024}{92{,}1645}\approx108{,}76\ \text{bit/s}.
+\]
+
+La tasa durante la carga útil es aproximadamente
+
+\[
+R_{payload}=\frac{10024}{1600T_{slot}}\approx111{,}86\ \text{bit/s}.
+\]
+
+Aunque cuatro canales transportan simultáneamente hasta 2 bits por slot, TXT
+termina mucho antes que RGB. Por eso no corresponde multiplicar simplemente
+cuatro canales por dos bits y dividir por el slot durante toda la trama.
+
+\section{Errores y experimento}
+
+Para cada repetición se comparan fuente y reconstrucción. Un píxel se considera
+erróneo si cualquiera de sus tres componentes cambia:
+
+\[
+\mathrm{PER}_{img}=\frac{N_{píxeles\ erróneos}}{400}.
+\]
+
+También se calculan BER por color, SER 4-FSK, errores de caracteres y bits de
+texto, y error de trama. Con 21 transmisiones reales se construyen histogramas.
+Reprocesar 21 veces el mismo WAV no son 21 realizaciones del canal y no cumple
+el propósito estadístico.
+
+\section{Por qué se eligió 4-FSK}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{2.3cm}p{4.1cm}p{4.1cm}p{3.4cm}}
+\toprule
+Técnica & Ventaja en audio & Dificultad principal & Evaluación para este proyecto \\
+\midrule
+\endhead
+M-FSK & Detección no coherente simple; tolera cambios de fase y ganancia. & Usa
+más ancho de banda y requiere separar tonos. & Muy adecuada: hay banda audible
+suficiente y cuatro subcanales claros. \\
+M-PAM & Implementación simple y espectralmente compacta. & Las amplitudes se
+deforman con volumen, distancia y respuesta del micrófono. & Menos robusta sin
+ecualización y control de ganancia. \\
+M-PSK & Buena eficiencia espectral y envolvente casi constante. & Requiere
+referencia de fase o sincronización coherente; el multitrayecto rota fase. &
+Posible, pero aumenta la complejidad RX. \\
+M-QAM & Alta eficiencia espectral. & Depende simultáneamente de amplitud y fase;
+necesita sincronización y ecualización mejores. & Excesiva para sólo 10024 bits
+y un canal acústico de demostración. \\
+\bottomrule
+\end{longtable}
+
+La elección no significa que FSK sea universalmente superior. Se eligió porque
+el costo que paga ---más banda--- es aceptable entre 500 y 9000 Hz, mientras
+que su ventaja ---detección por energía sin recuperar fase--- responde bien al
+canal parlante--aire--micrófono. Además, 4-FSK permite transmitir en 92,16 s y
+cumplir el límite más estricto de 100 s.
+
+\section{Preguntas y respuestas para la presentación}
+
+\pregunta{¿El ``audio'' pedido es una voz leyendo el mensaje?}
+\respuesta No. Es una señal tipo módem formada por tonos audibles. Los tonos
+representan símbolos digitales; el micrófono los graba y el programa recupera
+bits.
+
+\pregunta{¿La otra computadora realmente reconstruye desde lo que escucha?}
+\respuesta Sí. El receptor obtiene intensidades RGB y bytes de texto a partir
+de la grabación. La imagen fuente no está en el ZIP RX.
+
+\pregunta{¿Por qué se habla de 4-FSK?}
+\respuesta Porque cada subcanal dispone de cuatro frecuencias posibles; cada
+una representa una palabra de dos bits.
+
+\pregunta{¿Qué diferencia hay entre FDM y FSK?}
+\respuesta FSK selecciona una frecuencia para representar un símbolo dentro de
+un canal. FDM asigna bandas distintas a varios flujos para transmitirlos de
+manera simultánea.
+
+\pregunta{¿Por qué cuatro subcanales?}
+\respuesta El enunciado sugiere uno para cada color R, G y B y uno para texto.
+Así se aprovecha paralelismo y se conserva una separación conceptual clara.
+
+\pregunta{¿Una grabación basta?}
+\respuesta Para reconstruir una transmisión, sí. Esa grabación contiene todos
+los subcanales FDM. Para estimar estadísticamente errores se requieren 21 tomas
+independientes.
+
+\pregunta{¿El receptor conoce previamente el mensaje?}
+\respuesta No conoce la frase ni su longitud. Sólo conoce el protocolo y el
+tamaño de imagen. Los primeros 8 bits TXT indican cuántos bytes siguen; después
+los caracteres se deciden desde los tonos. La frase existe únicamente en el
+código TX, que no está incluido en el paquete receptor.
+
+\pregunta{¿Por qué no se envía primero R, luego G, luego B y luego TXT?}
+\respuesta Eso sería multiplexación temporal y aumentaría mucho la duración.
+FDM permite que un símbolo de cada flujo ocupe el mismo slot.
+
+\pregunta{¿Cómo sabe el receptor dónde comienza?}
+\respuesta Busca por correlación un chirp ascendente conocido. El máximo sobre
+un umbral determina la posición del preámbulo.
+
+\pregunta{¿Para qué sirve el chirp final?}
+\respuesta Confirma aproximadamente el final y permite estimar el tamaño
+efectivo del slot, compensando diferencias pequeñas de reloj.
+
+\pregunta{¿Por qué una guarda de 6 ms?}
+\respuesta Separa los tonos consecutivos, deja decaer parte de la respuesta de
+la sala y reduce interferencia entre slots, a costa de tasa.
+
+\pregunta{¿Qué hace la ventana Tukey?}
+\respuesta Suaviza entrada y salida de cada tono. Un corte rectangular abrupto
+genera componentes espectrales adicionales y clics.
+
+\pregunta{¿Por qué una FFT?}
+\respuesta Convierte cada segmento del dominio temporal al frecuencial. Así se
+puede comparar directamente la energía de los cuatro tonos candidatos.
+
+\pregunta{¿Por qué no se recupera fase?}
+\respuesta No es necesaria para FSK no coherente. La decisión por energía es
+más sencilla y evita depender de una fase que el canal acústico modifica.
+
+\pregunta{¿Qué ruido afecta al enlace?}
+\respuesta Conversaciones, ventiladores, notificaciones, reverberación,
+respuesta desigual de parlante/micrófono, saturación y ruido electrónico.
+
+\pregunta{¿Subir el volumen siempre mejora?}
+\respuesta No. Un volumen demasiado bajo empeora SNR; uno demasiado alto
+satura y crea armónicos que contaminan otras bandas. Debe buscarse un nivel
+moderado sin clipping.
+
+\pregunta{¿Por qué el WAV receptor dura 105 s si el máximo es 100 s?}
+\respuesta Los 105 s incluyen margen antes y después. La señal TX que contiene
+la comunicación dura 92,16 s y es la que debe respetar el límite.
+
+\pregunta{¿Cumple Nyquist?}
+\respuesta Sí. Con 44100 Hz, Nyquist es 22050 Hz; la señal diseñada no supera
+8600 Hz.
+
+\pregunta{¿Cuál es la tasa del sistema?}
+\respuesta 10024 bits útiles divididos por 92,1645 s: aproximadamente 108,76
+bit/s incluyendo sincronización y silencios.
+
+\pregunta{¿Por qué la tasa es relativamente baja?}
+\respuesta Se priorizó robustez: tonos de 50 ms, guarda, preámbulos y separación
+amplia. La imagen es pequeña, por lo que aún se cumple el tiempo.
+
+\pregunta{¿Hay corrección de errores?}
+\respuesta No hay FEC. Se usa mapeo Gray y separación robusta, pero un símbolo
+mal decidido pasa a los datos. Una mejora sería agregar CRC, repetición o un
+código corrector.
+
+\pregunta{¿Cómo se calcula el error de imagen?}
+\respuesta Se compara cada píxel recibido contra el original. Si difiere R, G
+o B, ese píxel cuenta como erróneo. También se reporta BER por canal.
+
+\pregunta{¿Por qué 21 repeticiones?}
+\respuesta Es el número exigido. Permite construir una distribución empírica
+de errores en distintas realizaciones del canal acústico.
+
+\pregunta{¿La simulación demuestra que el enlace físico funcionará?}
+\respuesta Demuestra consistencia del algoritmo bajo un modelo de ruido,
+reverberación y deriva. No reemplaza la validación física, porque una sala y sus
+dispositivos pueden comportarse de manera diferente.
+
+\pregunta{¿Por qué FSK sobre PSK o QAM?}
+\respuesta Porque el receptor puede decidir por energía sin estimar fase y es
+menos sensible a cambios de amplitud que PAM. El precio es más ancho de banda,
+pero aquí está disponible y el tiempo sigue bajo 100 s.
+
+\pregunta{¿Qué mejorarían en una siguiente versión?}
+\respuesta Ampliarían la cabecera actual con versión y dimensiones, y agregarían
+CRC/FEC, estimación de ruido, umbral adaptativo, ecualización, control automático
+de nivel y pruebas a varias distancias.
+
+\section{Guion corto de defensa}
+
+Una explicación de aproximadamente un minuto puede seguir este orden:
+
+\begin{enumerate}
+  \item Separamos la imagen de $20\times20$ en R, G y B y codificamos la frase
+  en UTF-8.
+  \item Agrupamos los bits de dos en dos y usamos 4-FSK con mapeo Gray.
+  \item Asignamos cuatro subbandas por FDM, de modo que color y texto viajan
+  simultáneamente como tonos audibles.
+  \item Agregamos chirps para sincronización y generamos una trama de 92,16 s.
+  \item El receptor graba una vez, sincroniza por correlación y decide cada tono
+  comparando energía FFT, sin recuperar fase.
+  \item Reconstruye RGB y UTF-8 y calcula errores. La tasa útil es 108,76 bit/s.
+  \item Elegimos 4-FSK porque es robusta y simple para el canal acústico; el
+  ancho de banda adicional es aceptable.
+\end{enumerate}
+
+\end{document}

@@ -1,0 +1,293 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  backgroundcolor=\color{gray!7},columns=fullflexible}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{Funcionamiento e inventario del sistema\\
+Proyecto 2-1 EL4112: enlace acústico FDM/4-FSK}
+\author{Documento técnico del código}
+\date{14 de julio de 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Resumen y alcance}
+
+El sistema transmite la imagen oficial RGB de $20\times20$ píxeles y el texto
+\emph{¡Principios de Comunicaciones primavera 2026 EL4112!} mediante tonos
+audibles. La implementación elegida es 4-FSK con multiplexación por división
+de frecuencia (FDM): en cada intervalo se emite simultáneamente como máximo un
+tono de cada una de cuatro subbandas, asociadas a R, G, B y TXT.
+
+El transmisor \textbf{codifica} los datos y genera audio. El receptor graba una
+señal mono y la \textbf{decodifica} de forma offline. La trama nominal dura
+aproximadamente $92{,}1645$ s, por lo que cumple el máximo de 100 s de la
+alternativa M-FSK/M-PAM. La alternativa M-PSK/M-QAM de 150 s es otra opción del
+enunciado y no debe implementarse además de ésta.
+
+\section{Cadena completa de procesamiento}
+
+\begin{lstlisting}
+Imagen 20x20 --separar RGB--> bits R, G y B --2 bits/simbolo--+
+Texto UTF-8 -----------------> bits TXT ------2 bits/simbolo--+--> 4-FSK
+                                                               +--> suma FDM
+                                                               +--> WAV/parlante
+
+microfono --> WAV --> detectar chirps --> estimar slots --> FFT/energia
+          --> simbolos 4-FSK --> bits --> canales RGB + texto UTF-8
+          --> rx_image.png + rx_text.txt + histogramas RGB
+\end{lstlisting}
+
+\subsection{Formación de la información}
+
+Cada canal de color contiene $20\cdot20\cdot8=3200$ bits. Los tres canales
+aportan 9600 bits. La frase oficial codificada en UTF-8 ocupa 53 bytes, es
+decir, 424 bits. En total se transmiten 10024 bits útiles. Antes del texto se
+agrega una cabecera de 1 byte con el valor 53; por tanto, TXT modula 432 bits,
+de los cuales 8 son overhead. Los bytes se convierten a bits en orden
+alto-a-bajo mediante \code{numpy.unpackbits}.
+
+4-FSK representa $\log_2(4)=2$ bits por símbolo. El mapeo Gray utilizado es
+$00\rightarrow0$, $01\rightarrow1$, $10\rightarrow3$ y
+$11\rightarrow2$, donde el número de la derecha identifica el tono. Los
+canales cortos se completan internamente con slots inactivos; no se agregan
+bits ficticios al cálculo de información útil.
+
+\subsection{FDM y síntesis acústica}
+
+En un mismo slot pueden coexistir cuatro tonos, uno por subbanda. Las formas de
+onda se suman y se dividen por la cantidad de canales activos para controlar la
+amplitud. Una ventana Tukey suaviza los extremos de los tonos y cada slot deja
+una guarda temporal. La señal completa contiene silencio inicial, chirp de
+inicio, separación, carga útil, separación, chirp final invertido y silencio
+final.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{4.1cm}p{4cm}p{6.3cm}}
+\toprule
+Parámetro & Valor & Función \\
+\midrule
+\endhead
+Muestreo & 44100 Hz & Compatible con audio común y muy superior al doble del tono máximo. \\
+Orden de modulación & $M=4$ & Dos bits por símbolo y por subcanal activo. \\
+Tono activo & 50 ms & Intervalo analizado para decidir el símbolo. \\
+Guarda & 6 ms & Reduce interferencia entre slots y tolera reverberación corta. \\
+Slot nominal & 2470 muestras & Aproximadamente 56,009 ms. \\
+Preambulo & chirp 600--8600 Hz, 0,8 s & Permite localizar el comienzo por correlación. \\
+Marcador final & chirp descendente, 0,45 s & Ayuda a estimar la duración efectiva de los slots. \\
+R & 760, 1040, 1320, 1600 Hz & Cuatro candidatos 4-FSK para el canal rojo. \\
+G & 2520, 2800, 3080, 3360 Hz & Cuatro candidatos para el canal verde. \\
+B & 4360, 4640, 4920, 5200 Hz & Cuatro candidatos para el canal azul. \\
+TXT & 6560, 6840, 7120, 7400 Hz & Cuatro candidatos para texto. \\
+FFT & 4096 puntos & Compara energía en el bin central y sus vecinos. \\
+Umbral inicial & 0,22 & Correlación mínima nominal para aceptar el preámbulo. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Recepción configurable y combinación de grabaciones}
+
+Una única grabación completa contiene simultáneamente R, G, B y TXT. El
+receptor no necesita una grabación por canal. El subcomando
+\code{receptor/recibir.py escuchar} pregunta cuántas transmisiones capturar;
+\code{--repeticiones N} permite fijarlo sin pregunta. Conserva cada WAV,
+decodifica cada toma y combina las energías FSK normalizadas antes de decidir
+los símbolos finales. El progreso se informa como \code{1/N}, \code{2/N}, etc.
+
+Después de decodificar cada WAV, el receptor genera automáticamente un
+histograma de intensidad para cada canal R, G y B de la imagen reconstruida.
+Con varias tomas también genera los tres histogramas de la imagen final de
+consenso. Este cálculo no requiere la imagen original.
+
+Una sola toma se selecciona con \code{--repeticiones 1}. Varias tomas pueden
+mejorar la decisión cuando el canal es ruidoso. La reconstrucción requiere una nueva toma si
+el parlante o micrófono saturó, si el nivel fue demasiado bajo o si el ruido
+impidió sincronizar. Para los histogramas del enunciado sí se requieren 21
+transmisiones y grabaciones independientes, porque se pretende observar la
+variabilidad del canal, no decodificar 21 veces el mismo experimento.
+
+Si además se indican \code{--imagen-original} y \code{--texto-original}, el
+receptor genera tasas por repetición en CSV e histogramas de error. Los JPG de
+histogramas RGB entregados describen intensidades de la fuente y no sustituyen
+los histogramas estadísticos de errores.
+
+\section{Qué conoce y qué desconoce el receptor}
+
+El receptor no recibe la imagen original ni compara contra ella para
+reconstruir. Tampoco contiene la frase oficial o su longitud. La constante con
+el texto vive exclusivamente en \code{src/tx.py}, archivo ausente del ZIP RX.
+El receptor sólo conoce el tamaño de imagen, las frecuencias y las duraciones.
+
+Los primeros 8 bits detectados en TXT forman una cabecera que indica la cantidad
+de bytes UTF-8 que vienen después. Así, tanto la longitud como los caracteres
+se obtienen del audio. El protocolo admite textos variables de hasta 255 bytes,
+siempre que quepan en los slots fijados por la imagen. Como mejora posterior
+convendría agregar versión, CRC y corrección de errores a esa cabecera.
+
+\section{Archivos útiles por orden de importancia}
+
+\begin{longtable}{c>{\raggedright\arraybackslash}p{4.7cm}p{8.3cm}}
+\toprule
+Orden & Archivo & Responsabilidad \\
+\midrule
+\endhead
+1 & \code{transmisor/transmitir.py} & Punto de entrada TX. Lee argumentos,
+carga la imagen, construye la trama, guarda WAV y metadatos y, con
+\code{--reproducir}, envía el audio al parlante. \\
+2 & \code{receptor/recibir.py} & Punto de entrada RX. Puede grabar y
+decodificar en un paso, sólo grabar o decodificar un WAV existente. Guarda
+imagen, texto y resumen de sincronización. \\
+3 & \code{src/acoustic_fdm_fsk.py} & Núcleo compartido. Implementa
+configuración, conversiones binarias, 4-FSK, FDM, audio, canal simulado,
+sincronización, FFT, reconstrucción, métricas y gráficos. \\
+4 & \code{src/tx.py} & Expone sólo la interfaz pública de transmisión y evita
+que el programa TX importe nombres internos. \\
+5 & \code{src/rx.py} & Expone la interfaz de sincronización, detección y
+reconstrucción del receptor. \\
+6 & \code{src/audio_io.py} & Expone lectura, escritura, reproducción y captura
+de audio. \\
+7 & \code{data/source_image.png} & Imagen oficial de entrada. Es necesaria en
+TX y al calcular errores, no en el ZIP operativo RX. \\
+8 & \code{scripts/run_loopback_simulation.py} & Ejecuta una campaña simulada,
+por defecto de 21 repeticiones, y genera artefactos reproducibles. \\
+9 & \code{scripts/record_real_repetitions.py} & Captura 21 WAV reales,
+controla reemplazos y muestra pico y porcentaje de saturación. \\
+10 & \code{scripts/analyze_real_recordings.py} & Decodifica las tomas reales,
+cuenta fallos, calcula métricas y genera CSV, JSON e histogramas. \\
+11 & \code{scripts/package_nodes.py} & Crea los ZIP mínimos y separados para
+TX y RX a partir de listas explícitas de archivos. \\
+12 & \code{scripts/package_submission.py} & Empaqueta código, pruebas,
+documentación y entradas sin WAV ni cachés. \\
+13 & \code{tests/test_acoustic_fdm_fsk.py} & Comprueba tiempo, Nyquist,
+roundtrip, WAV, validaciones y métricas. \\
+14 & \code{src/analysis.py} & Fachada de funciones de simulación, métricas y
+gráficos usada por los scripts experimentales. \\
+15 & README e informes & Explican operación, teoría, decisiones y pendientes;
+no participan en la modulación. \\
+\bottomrule
+\end{longtable}
+
+\section{Funciones del núcleo agrupadas por responsabilidad}
+
+Todas las funciones poseen una descripción breve dentro del código mediante
+docstrings. El inventario siguiente sirve como mapa de lectura.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{5.2cm}p{8.8cm}}
+\toprule
+Función o clase & Qué hace \\
+\midrule
+\endhead
+\code{AcousticFSKConfig} & Centraliza y valida muestreo, tiempos, frecuencias,
+tamaño de imagen, frase, FFT y umbrales. Sus propiedades calculan bits por
+símbolo, muestras y slots. \\
+\code{TxBundle}, \code{SyncInfo}, \code{RxResult} & Estructuras que agrupan la
+salida TX, la sincronización estimada y la salida RX. \\
+\code{samples} & Convierte segundos en cantidad entera de muestras. \\
+\code{load_image_rgb} & Abre la imagen sin redimensionarla y exige RGB uint8
+con las dimensiones configuradas. \\
+\code{bytes_to_bits}, \code{bits_to_bytes} & Transforman bytes y vectores de
+bits en ambos sentidos. \\
+\code{bits_to_fsk_symbols}, \code{fsk_symbols_to_bits} & Agrupan o desagrupan
+dos bits y aplican el mapeo Gray de 4-FSK. \\
+\code{image_to_channel_bits} & Separa R, G y B y serializa cada plano. \\
+\code{reconstruct_image_from_bits} & Reconstruye los tres planos y los apila
+como imagen RGB. \\
+\code{build_payload_layout} & Forma los cuatro flujos, antepone la longitud al
+texto, calcula largos, convierte a símbolos y alinea los streams. \\
+\code{generate_marker} & Sintetiza el chirp ascendente o descendente de
+sincronización. \\
+\code{_tone_tables} & Precalcula los 16 tonos posibles con ventana Tukey. \\
+\code{synthesize_payload} & Genera cada slot y suma los subcanales FDM activos. \\
+\code{normalize_audio} & Ajusta el pico al nivel pedido evitando clipping
+numérico. \\
+\code{build_transmit_frame} & Valida la entrada y concatena todos los bloques
+de la trama final. \\
+\code{save_wav}, \code{load_wav} & Guardan PCM de 16 bits y cargan WAV en mono
+normalizado. \\
+\code{play_audio}, \code{record_audio}, \code{playrec_audio} & Acceden a
+parlante y micrófono mediante \code{sounddevice}. \\
+\code{simple_reverb_ir} & Construye una respuesta impulsiva sintética de sala. \\
+\code{apply_sample_clock_drift} & Remuestrea para simular diferencia de relojes. \\
+\code{simulated_acoustic_channel} & Aplica reverberación, deriva, ganancia,
+retardo y ruido a una trama. \\
+\code{normalized_marker_correlation} & Mide similitud normalizada entre audio
+y marcador. \\
+\code{find_marker} & Busca el máximo de correlación en una ventana y verifica
+el umbral. \\
+\code{synchronize_frame} & Localiza preámbulo y final y estima el tamaño real
+del slot. \\
+\code{_extract_symbol_segments} & Recorta la región activa de cada slot,
+compensando el tamaño estimado. \\
+\code{detect_fsk_symbols_fft} & Calcula FFT, energía de tonos candidatos y
+elige el máximo por canal y slot. \\
+\code{expected_layout_from_config} & Calcula el layout RGB y los slots; no
+requiere conocer el texto porque su longitud llega en la cabecera TXT. \\
+\code{decode_received_audio} & Normaliza, sincroniza, detecta símbolos,
+recupera bits, reconstruye imagen y decodifica UTF-8. \\
+\code{compute_error_metrics} & Compara TX y RX y obtiene errores de píxel,
+bit, símbolo, carácter, trama y tasa útil. \\
+\code{run_simulated_repetitions} & Ejecuta múltiples canales aleatorios y
+devuelve las métricas y última recepción. \\
+\code{save_metrics_csv}, \code{summarize_metrics},
+\code{save_summary_json} & Conservan resultados y calculan estadísticas. \\
+Funciones \code{plot_*} & Dibujan reconstrucción, histogramas, espectrograma,
+histogramas RGB y márgenes de energía. \\
+\code{write_run_artifacts} & Reúne y guarda los archivos de una simulación. \\
+\bottomrule
+\end{longtable}
+
+\section{Contenido necesario de cada ZIP}
+
+\subsection{Transmisor}
+
+Debe incluir \code{transmisor/transmitir.py}, su README y dependencias;
+\code{src/acoustic_fdm_fsk.py}, \code{src/audio_io.py}, \code{src/tx.py},
+\code{src/__init__.py}; y \code{data/source_image.png}. Esto es suficiente para
+generar el WAV y reproducirlo.
+
+\subsection{Receptor}
+
+Debe incluir \code{receptor/recibir.py}, su README y dependencias;
+\code{src/acoustic_fdm_fsk.py}, \code{src/audio_io.py}, \code{src/rx.py} y
+\code{src/__init__.py}. No necesita la imagen fuente para reconstruir una toma.
+
+Ambos paquetes requieren NumPy, SciPy, Matplotlib, Pillow y SoundDevice porque
+el núcleo compartido importa esas bibliotecas. La instalación se hace con el
+\code{requirements.txt} incluido en la carpeta del equipo.
+
+\section{Estado de cumplimiento y trabajo pendiente}
+
+El software implementa transmisión audible, FDM, 4-FSK, reconstrucción offline,
+cálculo de tasa, métricas e histogramas. La frase y la imagen corresponden a la
+rama M-FSK 2026 y el tiempo nominal está bajo 100 s. Las pruebas simuladas sirven
+para verificar lógica y robustez controlada.
+
+No puede afirmarse cierre experimental hasta realizar 21 transmisiones reales
+parlante--aire--micrófono, conservar todos los WAV y agregar sus resultados al
+reporte y presentación. También deben documentarse integrantes, distancia,
+volumen, orientación y sala. Una simulación de 21 corridas no reemplaza esa
+evidencia física.
+
+\section{Decisiones de limpieza}
+
+Se retiraron un lanzador general, un decodificador WAV duplicado y un generador
+HTML antiguo. Sus capacidades ya están cubiertas por puntos de entrada directos
+o por estos documentos LaTeX. También se eliminó
+\code{from __future__ import annotations}: el proyecto declara Python 3.10 o
+superior y no posee referencias adelantadas que requieran posponer la evaluación
+de anotaciones.
+
+\end{document}

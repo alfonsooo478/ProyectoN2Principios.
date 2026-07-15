@@ -1,0 +1,340 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{fancyvrb}
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  backgroundcolor=\color{gray!7},columns=fullflexible}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{Manual de instalación, ejecución y pruebas\\
+README general del enlace acústico EL4112}
+\author{Proyecto 2-1 --- FDM/4-FSK}
+\date{14 de julio de 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Qué hace el proyecto}
+
+El programa TX transforma una imagen RGB y una frase en una trama de tonos
+audibles. El programa RX graba esos tonos con un micrófono y recupera una imagen
+PNG y un texto. Se usa 4-FSK para representar dos bits por tono y FDM para que
+R, G, B y TXT viajen simultáneamente en bandas separadas.
+
+La configuración entregable es fija:
+
+\begin{itemize}
+  \item imagen RGB de $20\times20$ en \code{data/source_image.png};
+  \item frase \emph{¡Principios de Comunicaciones primavera 2026 EL4112!};
+  \item trama de aproximadamente 92,16 s;
+  \item máximo aplicable de 100 s por usar M-FSK.
+\end{itemize}
+
+La frase sólo se almacena en el lado transmisor. El receptor no contiene esa
+constante ni conoce de antemano su longitud: el primer byte enviado por TXT es
+una cabecera de longitud y los bytes UTF-8 vienen después.
+
+\section{Requisitos}
+
+Se recomienda Python 3.10 o superior. Se necesitan NumPy, SciPy, Matplotlib,
+Pillow y SoundDevice. El equipo TX requiere parlante; el RX requiere micrófono.
+Un único computador sirve para ensayo si puede reproducir y grabar de manera
+simultánea.
+
+Abrir PowerShell en la raíz del proyecto e instalar:
+
+\begin{lstlisting}
+python -m pip install -r requirements.txt
+\end{lstlisting}
+
+Comprobar dispositivos de audio, si fuera necesario:
+
+\begin{lstlisting}
+python -c "import sounddevice as sd; print(sd.query_devices())"
+\end{lstlisting}
+
+No se necesita \code{from __future__ import annotations}: el código usa una
+versión moderna de Python y las anotaciones no contienen referencias adelantadas.
+
+\section{Prueba 1: verificar el código sin micrófono}
+
+Esta prueba es la primera que debe ejecutarse. Desde la raíz:
+
+\begin{lstlisting}
+python -m unittest discover -s tests -v
+python transmisor\transmitir.py
+python receptor\recibir.py decodificar results\real_audio\tx_frame.wav
+\end{lstlisting}
+
+El primer comando valida invariantes. El segundo crea el WAV y sus metadatos,
+sin reproducirlo. El tercero conecta digitalmente la salida TX con la entrada RX.
+Debe producir:
+
+\begin{itemize}
+  \item \code{results/receptor/decoded/rx_image.png};
+  \item \code{results/receptor/decoded/rx_text.txt};
+  \item \code{results/receptor/decoded/decode_summary.json};
+  \item \code{histograma_canal_rojo.png}, \code{histograma_canal_verde.png} e
+  \code{histograma_canal_azul.png} de la imagen recibida.
+\end{itemize}
+
+Esta prueba confirma serialización, 4-FSK, FDM, sincronización, FFT y
+reconstrucción, pero no mide el canal acústico.
+
+\section{Prueba 2: un computador, parlante y micrófono}
+
+\subsection{Método con dos terminales}
+
+Abrir dos PowerShell en la misma raíz. En la terminal RX ejecutar primero:
+
+\begin{lstlisting}
+python receptor\recibir.py escuchar --repeticiones 5
+\end{lstlisting}
+
+El modo \code{escuchar} graba, decodifica y genera automáticamente los tres
+histogramas RGB. Para varias repeticiones los guarda en cada carpeta individual
+y vuelve a generarlos para la reconstrucción final de consenso.
+
+Cuando muestre que está grabando, ejecutar en la terminal TX:
+
+\begin{lstlisting}
+python transmisor\transmitir.py --reproducir
+\end{lstlisting}
+
+El parlante debe ser audible para el micrófono; no usar auriculares. Mantener
+el computador quieto, desactivar notificaciones y evitar otras fuentes de audio.
+
+\subsection{Si SoundDevice no permite reproducción simultánea}
+
+Primero generar el archivo:
+
+\begin{lstlisting}
+python transmisor\transmitir.py
+\end{lstlisting}
+
+Luego iniciar \code{recibir.py escuchar} y reproducir
+\code{results/real_audio/tx_frame.wav} con el reproductor normal del sistema.
+Esto sigue siendo una prueba acústica válida porque la señal atraviesa
+parlante, aire y micrófono.
+
+\subsection{Cantidad configurable y consenso}
+
+El modo \code{escuchar} pregunta cuántas capturas de 105 s realizar y propone
+21. También puede indicarse \code{--repeticiones N}. El margen permite iniciar
+TX después que RX. El límite de 100 s corresponde a cada trama enviada, no a
+la duración total de la campaña.
+
+Cada WAV contiene las cuatro bandas FDM en paralelo. El programa guarda todas
+las tomas, muestra \code{1/N}, \code{2/N}, etc., y combina las energías FSK
+normalizadas de las tomas válidas. Una toma existente puede decodificarse con:
+
+\begin{lstlisting}
+python receptor\recibir.py decodificar results\receptor\rx_recording_repeticiones\rx_01.wav
+\end{lstlisting}
+
+Si una nueva ejecución del algoritmo usa la misma configuración, no mejora una
+grabación físicamente mala. Se requiere volver a grabar cuando:
+
+\begin{itemize}
+  \item la reproducción comenzó antes de que el micrófono estuviera listo;
+  \item no quedó registrada la trama completa;
+  \item hubo clipping o volumen demasiado bajo;
+  \item conversaciones o ruidos taparon los tonos;
+  \item no se detectó el preámbulo.
+\end{itemize}
+
+\section{Prueba 3: dos computadores}
+
+Crear paquetes mínimos:
+
+\begin{lstlisting}
+python scripts\package_nodes.py
+\end{lstlisting}
+
+\subsection{Computador transmisor}
+
+Descomprimir \code{distribucion/transmisor_el4112.zip}, abrir una terminal en la
+carpeta descomprimida y ejecutar:
+
+\begin{lstlisting}
+python -m pip install -r transmisor\requirements.txt
+python transmisor\transmitir.py --reproducir
+\end{lstlisting}
+
+Este ZIP contiene el script TX, núcleo, audio, interfaz TX, imagen, instrucciones
+y dependencias. No contiene código de análisis experimental innecesario.
+
+\subsection{Computador receptor}
+
+Descomprimir \code{distribucion/receptor_el4112.zip} y ejecutar:
+
+\begin{lstlisting}
+python -m pip install -r receptor\requirements.txt
+python receptor\recibir.py escuchar --repeticiones 5
+\end{lstlisting}
+
+Iniciar RX antes que TX. Este ZIP contiene el script RX, núcleo, audio, interfaz
+RX, instrucciones y dependencias. No contiene la imagen original: no es
+necesaria para reconstruir.
+
+\section{Modos exactos del receptor}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{3cm}p{5.2cm}p{6cm}}
+\toprule
+Modo & Comando & Resultado \\
+\midrule
+\endhead
+Grabar y decodificar &
+\code{python receptor/recibir.py escuchar --repeticiones N} & Guarda N WAV,
+decodifica cada toma y produce un consenso de imagen y texto. \\
+Medir errores & agregar \code{--imagen-original IMAGEN.jpg --texto-original MENSAJE.txt} &
+Genera CSV de tasas e histogramas de errores por repetición. \\
+Sólo grabar & \code{python receptor/recibir.py grabar} & Conserva el WAV sin
+procesarlo inmediatamente. \\
+Decodificar & \code{python receptor/recibir.py decodificar ARCHIVO.wav} &
+Procesa una toma existente sin activar el micrófono. \\
+Cambiar duración & agregar \code{--duracion 110} a \code{escuchar} o
+\code{grabar} & Amplía o reduce el margen de captura; no altera la trama TX. \\
+Cambiar salida & agregar \code{--salida CARPETA} & Evita sobrescribir una
+reconstrucción previa. \\
+\bottomrule
+\end{longtable}
+
+\section{Simulación de 21 repeticiones}
+
+Ejecutar:
+
+\begin{lstlisting}
+python scripts\run_loopback_simulation.py --repetitions 21
+\end{lstlisting}
+
+El canal simulado agrega ruido, reverberación y deriva de muestreo. Los
+artefactos quedan en \code{results/loopback_sim}. Esta campaña es útil para
+depurar y documentar, pero no sustituye las mediciones acústicas reales.
+
+\section{Campaña real de 21 repeticiones}
+
+\subsection{Captura}
+
+En el receptor ejecutar:
+
+\begin{lstlisting}
+python scripts\record_real_repetitions.py --repetitions 21
+\end{lstlisting}
+
+Para cada toma, preparar TX, presionar Enter en RX e iniciar inmediatamente la
+reproducción. El script crea \code{rx_01.wav} hasta \code{rx_21.wav}, muestra
+nivel pico y porcentaje de muestras saturadas y evita reemplazar tomas sin
+\code{--overwrite}.
+
+Usar las siguientes condiciones:
+
+\begin{itemize}
+  \item distancia inicial sugerida entre 0,5 y 1,5 m;
+  \item volumen moderado y sin muestras saturadas;
+  \item misma posición y orientación en las 21 tomas, salvo que el protocolo
+  experimental declare otra cosa;
+  \item sala, distancia, volumen aproximado y dispositivos anotados;
+  \item todas las fallas conservadas, sin seleccionar sólo resultados buenos.
+\end{itemize}
+
+\subsection{Análisis}
+
+\begin{lstlisting}
+python scripts\analyze_real_recordings.py results\real_audio\recordings
+\end{lstlisting}
+
+Se crean en \code{results/real_audio/experiment_21}:
+
+\begin{itemize}
+  \item \code{metrics_real.csv}: métricas por repetición;
+  \item \code{summary_real.json}: promedios, máximos y fallos;
+  \item \code{error_histograms_real.png}: histogramas pedidos;
+  \item reconstrucción y márgenes de la última toma exitosa.
+\end{itemize}
+
+Una toma que no sincroniza se registra como fallo completo. Debe contarse en la
+tasa de error de trama.
+
+\section{Regenerar archivos de entrega}
+
+Paquetes de los equipos:
+
+\begin{lstlisting}
+python scripts\package_nodes.py
+\end{lstlisting}
+
+ZIP general del código y documentación:
+
+\begin{lstlisting}
+python scripts\package_submission.py
+\end{lstlisting}
+
+Compilar los informes LaTeX, si MiKTeX o TeX Live está instalado:
+
+\begin{lstlisting}
+pdflatex -interaction=nonstopmode -output-directory documentacion_latex documentacion_latex\01_funcionamiento_y_scripts.tex
+pdflatex -interaction=nonstopmode -output-directory documentacion_latex documentacion_latex\02_materia_y_preguntas.tex
+pdflatex -interaction=nonstopmode -output-directory documentacion_latex documentacion_latex\03_guia_ejecucion_readme.tex
+\end{lstlisting}
+
+Ejecutar dos veces cada compilación si se desea actualizar por completo el
+índice. Los archivos auxiliares \code{.aux}, \code{.log}, \code{.out} y
+\code{.toc} no son código fuente y pueden excluirse del ZIP.
+
+\section{Solución de problemas}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{4.5cm}p{9.7cm}}
+\toprule
+Síntoma & Acción \\
+\midrule
+\endhead
+\code{ModuleNotFoundError} & Activar el entorno correcto e instalar el
+\code{requirements.txt} correspondiente. \\
+No aparece dispositivo de audio & Consultar \code{sounddevice.query_devices()},
+habilitar permisos de micrófono y seleccionar el dispositivo predeterminado. \\
+No detecta marcador & Confirmar que el WAV contiene el inicio, subir algo el
+nivel, reducir ruido y evitar reproducir antes de que RX grabe. \\
+Texto con símbolos extraños & Revisar errores de tonos TXT, clipping y SNR; el
+decodificador usa UTF-8 y reemplaza secuencias inválidas. \\
+Imagen con píxeles erróneos & Ajustar volumen/distancia y observar márgenes de
+energía; pueden existir ecos o interferencia en la banda afectada. \\
+Audio saturado & Bajar volumen TX o ganancia de micrófono. Más volumen no
+equivale siempre a más robustez. \\
+Duración distinta de 92,16 s & Verificar que la frase sea exactamente la
+oficial y que no se hayan cambiado tiempos o dimensiones. \\
+El WAV directo funciona pero el acústico no & El software está consistente; el
+problema está en nivel, dispositivo, sala, sincronización o respuesta acústica. \\
+\bottomrule
+\end{longtable}
+
+\section{Qué debe comprobarse antes de entregar}
+
+\begin{enumerate}
+  \item Las pruebas automáticas terminan sin fallos.
+  \item El WAV TX informa cerca de 92,16 s y 10024 bits útiles.
+  \item El loopback WAV reconstruye exactamente imagen y frase oficial.
+  \item Los ZIP TX/RX se descomprimen y sus comandos funcionan desde su raíz.
+  \item Existen 21 WAV acústicos reales independientes.
+  \item Se generaron CSV, resumen e histogramas reales.
+  \item Informe y presentación incluyen parámetros, tasa, errores, discusión,
+  conclusiones, integrantes y condiciones de prueba.
+\end{enumerate}
+
+El código puede verificarse de forma local; el único elemento que no puede
+declararse completo sin realizarlo es la evidencia experimental de 21 enlaces
+parlante--aire--micrófono.
+
+\end{document}

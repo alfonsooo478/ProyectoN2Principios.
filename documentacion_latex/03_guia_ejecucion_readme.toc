@@ -1,0 +1,19 @@
+\babel@toc {spanish}{}\relax 
+\contentsline {section}{\numberline {1}Qué hace el proyecto}{2}{section.1}%
+\contentsline {section}{\numberline {2}Requisitos}{2}{section.2}%
+\contentsline {section}{\numberline {3}Prueba 1: verificar el código sin micrófono}{2}{section.3}%
+\contentsline {section}{\numberline {4}Prueba 2: un computador, parlante y micrófono}{3}{section.4}%
+\contentsline {subsection}{\numberline {4.1}Método con dos terminales}{3}{subsection.4.1}%
+\contentsline {subsection}{\numberline {4.2}Si SoundDevice no permite reproducción simultánea}{3}{subsection.4.2}%
+\contentsline {subsection}{\numberline {4.3}Cantidad configurable y consenso}{3}{subsection.4.3}%
+\contentsline {section}{\numberline {5}Prueba 3: dos computadores}{3}{section.5}%
+\contentsline {subsection}{\numberline {5.1}Computador transmisor}{4}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}Computador receptor}{4}{subsection.5.2}%
+\contentsline {section}{\numberline {6}Modos exactos del receptor}{4}{section.6}%
+\contentsline {section}{\numberline {7}Simulación de 21 repeticiones}{4}{section.7}%
+\contentsline {section}{\numberline {8}Campaña real de 21 repeticiones}{4}{section.8}%
+\contentsline {subsection}{\numberline {8.1}Captura}{4}{subsection.8.1}%
+\contentsline {subsection}{\numberline {8.2}Análisis}{5}{subsection.8.2}%
+\contentsline {section}{\numberline {9}Regenerar archivos de entrega}{5}{section.9}%
+\contentsline {section}{\numberline {10}Solución de problemas}{6}{section.10}%
+\contentsline {section}{\numberline {11}Qué debe comprobarse antes de entregar}{6}{section.11}%
